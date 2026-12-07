@@ -1,10 +1,13 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, cleanup } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ChatPage from "@/app/work/chat/page";
 import { renderWithQuery } from "../helpers/render-with-query";
 import { jsonResponse } from "../helpers/fetch-map";
 import MessageBubble from "@/components/chat/MessageBubble";
 import { SimpleMarkdown } from "@/components/skills/SimpleMarkdown";
+import { readApiResource } from "@/hooks/useApiResource";
+import { pendingLookup } from "../helpers/mission-async-deferred";
 import type { ChatMessage } from "@/types/chat";
 
 const message = (content: string, role: ChatMessage["role"] = "assistant"): ChatMessage => ({
@@ -52,31 +55,49 @@ describe("T0191 Chat markdown public contract", () => {
     const writeText = jest.fn().mockImplementation(() => refused ? Promise.reject(new Error("Clipboard refused")) : Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const saved = globalThis.fetch;
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const transcript = pendingLookup<Response>();
     const conversation = { id: "oracle-conversation", title: "Copy contract", model: "fixture", sessionId: null, profileName: null, previousResponseId: null, createdAt: "2026-10-03", updatedAt: "2026-10-03" };
-    globalThis.fetch = jest.fn(async input => {
+    const fetchChat = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/chat") return jsonResponse({ data: { conversations: [conversation] } });
-      if (url === "/api/chat/oracle-conversation") return jsonResponse({ data: { conversation, messages: [message("```text\n" + text + "```")] } });
+      if (url === "/api/chat/oracle-conversation") return transcript.promise;
       if (url === "/api/gateway/health") return jsonResponse({ data: { online: false, authConfigured: true } });
       if (url === "/api/models/defaults") return jsonResponse({ data: { defaults: {}, modelReadiness: { ready: true } } });
       if (url === "/api/models" || url === "/api/gateway/models") return jsonResponse({ data: { models: [] } });
       throw new Error(`Unexpected Chat HTTP: ${url}`);
     });
+    globalThis.fetch = fetchChat;
     try {
-    renderWithQuery(<ChatPage />);
-    await screen.findByRole("button", { name: /^Copy$/i });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Copy$/i })); });
-    expect(writeText).toHaveBeenCalledWith(text);
-    if (refused) {
-      expect(screen.queryByText(/^copied!?$/i)).not.toBeInTheDocument();
-      expect(screen.getByText(/clipboard|could not copy|couldn't copy|copy failed/i)).toBeVisible();
-    } else expect(document.body.textContent).toMatch(/copied/i);
-    } finally { cleanup(); globalThis.fetch = saved; }
+      // Load the list before mounting so this clipboard test starts with an
+      // available conversation. The page still selects and loads its transcript.
+      await readApiResource(query, "/api/chat", { select: value => value });
+      render(<QueryClientProvider client={query}><ChatPage /></QueryClientProvider>);
+      expect(fetchChat.mock.calls.map(([input]) => input)).toContain("/api/chat/oracle-conversation");
+      await act(async () => {
+        transcript.complete(jsonResponse({ data: { conversation, messages: [message("```text\n" + text + "```")] } }));
+      });
+
+      const copy = screen.getByRole("button", { name: /^Copy$/i });
+      await act(async () => { fireEvent.click(copy); });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(text);
+      if (refused) {
+        expect(screen.queryByRole("button", { name: /^Copied$/i })).not.toBeInTheDocument();
+        expect(screen.queryByText(/^copied!?$/i)).not.toBeInTheDocument();
+        expect(screen.getByText("Could not copy to clipboard")).toBeVisible();
+      } else {
+        expect(screen.getByRole("button", { name: /^Copied$/i })).toBeVisible();
+      }
+    } finally {
+      cleanup();
+      query.clear();
+      globalThis.fetch = saved;
+    }
   });
 });
 
 import { MessageBubble as SessionMessageBubble } from "@/components/session/MessageBubble";
-import { pendingLookup } from "../helpers/mission-async-deferred";
 import { FeedbackProvider } from "@/components/providers/FeedbackProvider";
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");

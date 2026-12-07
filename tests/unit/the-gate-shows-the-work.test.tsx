@@ -21,7 +21,7 @@
 // passes as its `gate`, which is the panel under test.
 // ═══════════════════════════════════════════════════════════════
 
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { matchMediaMock } from "../helpers/mocks";
 
 
@@ -143,8 +143,9 @@ async function mountAtTheGate(nodeRuns: ComposerNodeRun[] = [gateRun()]) {
   mockUseRuns.mockReturnValue(resource([WAITING]));
   mockUseRun.mockReturnValue(resource({ run: WAITING, nodeRuns, graph: GRAPH, approvals: [] }));
   window.history.replaceState(null, "", "/work/composer?runId=run-1");
-  render(<ComposerPage />);
+  const page = render(<ComposerPage />);
   await act(async () => {}); // the dynamic canvases resolve on a microtask
+  return page;
 }
 
 /** The gate panel, and only the gate panel. */
@@ -206,5 +207,36 @@ describe("the gate shows the work it is asking a decision about", () => {
     await act(async () => {});
 
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+});
+
+describe("gate notes belong to the displayed attempt", () => {
+  it("keeps the draft when a refresh returns the same attempt", async () => {
+    const { rerender } = await mountAtTheGate();
+    fireEvent.change(within(gatePanel()).getByLabelText("Gate note"), {
+      target: { value: "Clarify how quoted fields work." },
+    });
+
+    mockUseRun.mockReturnValue(resource({ run: { ...WAITING }, nodeRuns: [gateRun()], graph: GRAPH, approvals: [] }));
+    rerender(<ComposerPage />);
+
+    expect(within(gatePanel()).getByLabelText("Gate note")).toHaveValue("Clarify how quoted fields work.");
+  });
+
+  it("opens a fresh note when a refresh shows a newer attempt at the same gate", async () => {
+    const { rerender } = await mountAtTheGate();
+    fireEvent.change(within(gatePanel()).getByLabelText("Gate note"), {
+      target: { value: "Clarify how quoted fields work." },
+    });
+
+    const revisedOutput = "Quoted fields can contain commas.";
+    const next = gateRun({ id: "nr-gate-2", attempt: 2, output: revisedOutput });
+    mockUseRun.mockReturnValue(resource({ run: WAITING, nodeRuns: [gateRun(), next], graph: GRAPH, approvals: [] }));
+    rerender(<ComposerPage />);
+
+    const panel = within(gatePanel());
+    expect(panel.getByText(revisedOutput)).toBeInTheDocument();
+    expect(panel.getByLabelText("Gate note")).toHaveValue("");
+    expect(panel.getByRole("button", { name: "Accept" })).toBeEnabled();
   });
 });

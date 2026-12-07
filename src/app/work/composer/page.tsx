@@ -206,6 +206,7 @@ export default function ComposerPage() {
 
   const selectedNode = selectedNodeKey && graph ? graph.nodes.find((n) => n.key === selectedNodeKey) ?? null : null;
   const selectedNodeRun = selectedNode ? latestNodeRun(selectedNode.id) : null;
+  const gateAttempt = run?.currentNodeId ? latestNodeRun(run.currentNodeId) : null;
 
   async function start() {
     const text = input.trim();
@@ -511,11 +512,13 @@ export default function ComposerPage() {
                       // The stage being decided on goes to the panel with the
                       // decision: its output and its verdict are the evidence,
                       // and the sheet that used to be the only place to read
-                      // them covers this panel when it opens.
+                      // them covers this panel when it opens. The key keeps an
+                      // unsent note with the attempt whose evidence is shown.
                       <ComposerGatePrompt
+                        key={`${run.id}:${run.currentNodeId}:${gateAttempt?.id ?? ""}`}
                         nodeLabel={graph.nodes.find((n) => n.id === run.currentNodeId)?.label ?? "stage"}
-                        output={latestNodeRun(run.currentNodeId)?.output ?? null}
-                        verdict={latestNodeRun(run.currentNodeId)?.verdict ?? null}
+                        output={gateAttempt?.output ?? null}
+                        verdict={gateAttempt?.verdict ?? null}
                         busy={gateBusy}
                         onAction={decideGate}
                       />
