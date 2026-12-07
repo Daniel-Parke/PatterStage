@@ -53,7 +53,9 @@ jobs:
         run: bash tests/scripts/run-shell-custom-tests.sh
 
   build-test-ubuntu:
-    runs-on: ubuntu-latest
+    # Release fixtures require GNU timeout. ubuntu-latest moved to 26.04,
+    # whose timeout is uutils; keep this job on its verified 24.04 image.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -101,6 +103,14 @@ jobs:
       - uses: ./.github/actions/forbid-hermes-paths-in-api
       - name: TypeScript (tsc --noEmit)
         run: npx tsc --noEmit -p tsconfig.json
+      - name: Confirm GNU timeout for release fixtures
+        shell: bash
+        run: |
+          version=$(timeout --version)
+          if [[ "$version" != *"GNU coreutils"* ]]; then
+            echo "::error::Release fixtures require GNU timeout; found ${version%%$'\n'*}"
+            exit 1
+          fi
       - name: Unit tests with coverage
         run: npm run test:coverage
         env:

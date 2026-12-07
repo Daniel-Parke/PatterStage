@@ -21,14 +21,51 @@ type Observation = {
 };
 let observations: Record<string, Observation>;
 
-beforeAll(() => {
-  const result = spawnSync(process.env.PYTHON || "python", [resolve("tests/helpers/release-install-http-context-probe.py")], {
-    cwd: process.cwd(), encoding: "utf8", timeout: 240_000, maxBuffer: 1024 * 1024,
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+// Do not echo arbitrary subprocess stderr or error objects. Accept only the
+// observer's closed vocabulary and bounded numeric status.
+const diagnosticLine = /^T-0205 diagnostic phase=(arguments|collect|prerequisites|fixture-import|fixture-scratch|fixture-run|fixture-receipts|phase-observer-import|phase-observer-run|phase-observer-receipt|output) case=(-|healthy|unset-tmpdir|stalled|wrong-credential|health-503|occupied-listener|stubborn|scratch-refused|fault-(?:suffix|second-line|partial|nul|empty|exit|write-refused|newline|newlines|stale)) category=(child-exit|child-timeout|not-found|permission|os-error|invalid-data|fixture-error|unexpected) child=(-|-?[0-9]{1,3})$/;
+function safeDiagnostic(stderr: string | null): string {
+  const match = (stderr ?? "").split(/\r?\n/).find((line) => diagnosticLine.test(line));
+  return match ? `; ${match}` : "";
+}
+
+function parseObservations(stdout: string): Record<string, Observation> {
+  try {
+    return JSON.parse(stdout) as Record<string, Observation>;
+  } catch {
+    // SyntaxError messages can quote the input. Preserve no cause or snippet.
+    throw new Error("T-0205 observer returned invalid JSON");
+  }
+}
+
+const probe = resolve("tests/helpers/release-install-http-context-probe.py");
+describe("T-0205 observer diagnostics", () => {
+  it("does not echo malformed successful stdout in its failure message", () => {
+    const sentinel = "synthetic-unprintable-stdout-marker";
+    let reported: unknown;
+    try {
+      parseObservations(sentinel);
+    } catch (error) {
+      reported = error instanceof Error ? error.message : "unexpected error";
+    }
+    // A boolean assertion keeps even the red-first output free of the snippet.
+    expect(reported === "T-0205 observer returned invalid JSON").toBe(true);
   });
-  if (result.error || result.status !== 0) throw new Error(`T-0205 observer infrastructure failed (${result.status})`);
-  observations = JSON.parse(result.stdout) as Record<string, Observation>;
-}, 250_000);
+
+  it("reports the failing phase and category without echoing a private executable path", () => {
+    const secret = "unprintable-test-executable-sentinel";
+    const result = spawnSync(process.env.PYTHON || "python", [probe], {
+      encoding: "utf8", timeout: 10_000,
+      env: { ...process.env, T0202_BASH: resolve(secret), PYTHONDONTWRITEBYTECODE: "1" },
+    });
+    expect(result.status).toBe(90);
+    expect(result.stdout).toBe("");
+    expect(result.stderr.trim()).toBe("T-0205 diagnostic phase=prerequisites case=- category=not-found child=-");
+    expect(safeDiagnostic(result.stderr)).not.toContain(secret);
+    expect(safeDiagnostic(result.stderr)).toContain("category=not-found");
+    expect(safeDiagnostic("T-0205 diagnostic phase=prerequisites case=- category=not-found child=- " + secret)).toBe("");
+  });
+});
 
 function clean(result: Observation, launched = 1): void {
   expect(result.launched).toBe(launched);
@@ -68,6 +105,20 @@ function scratch(result: Observation): void {
 }
 
 describe("T-0205 independent HTTP context oracle", () => {
+  beforeAll(() => {
+    const result = spawnSync(process.env.PYTHON || "python", [probe], {
+      cwd: process.cwd(), encoding: "utf8", timeout: 240_000, maxBuffer: 1024 * 1024,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    });
+    if (result.error || result.status !== 0) {
+      const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+      const context = code === "ETIMEDOUT" ? "parent-timeout" : result.error ? "parent-spawn-error" :
+        result.signal ? "parent-signal" : "observer-exit";
+      throw new Error(`T-0205 observer infrastructure failed (${result.status}; ${context})${safeDiagnostic(result.stderr)}`);
+    }
+    observations = parseObservations(result.stdout);
+  }, 250_000);
+
   it("C01 healthy native curl entries share the probe shell and BASHPID", () => {
     const result = observations.healthy;
     expect(result.accepted).toBe(true);
