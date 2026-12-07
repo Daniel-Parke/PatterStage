@@ -26,6 +26,38 @@ FAULTS = ("suffix", "second-line", "partial", "nul", "empty", "exit", "write-ref
 CASES = ("healthy", "unset-tmpdir", "stalled", "wrong-credential", "health-503", "occupied-listener",
          "stubborn", "scratch-refused", *(f"fault-{fault}" for fault in FAULTS))
 
+# Static values only: never emit exception messages, subprocess arguments,
+# paths, stderr, or evidence. The Jest parent accepts this one bounded line.
+_phase, _case = "arguments", "-"
+
+
+def mark(phase: str, case: str = "-") -> None:
+    global _phase, _case
+    _phase, _case = phase, case if case in CASES else "-"
+
+
+def report_failure(exc: Exception) -> None:
+    category, child = "unexpected", "-"
+    if isinstance(exc, subprocess.CalledProcessError):
+        category = "child-exit"
+        if type(exc.returncode) is int and -255 <= exc.returncode <= 255:
+            child = str(exc.returncode)
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        category = "child-timeout"
+    elif isinstance(exc, FileNotFoundError):
+        category = "not-found"
+    elif isinstance(exc, PermissionError):
+        category = "permission"
+    elif isinstance(exc, OSError):
+        category = "os-error"
+    elif isinstance(exc, ValueError):
+        category = "invalid-data"
+    elif isinstance(exc, RuntimeError):
+        category = "fixture-error"
+    print(f"T-0205 diagnostic phase={_phase} case={_case} category={category} child={child}",
+          file=sys.stderr)
+
+
 # Phase recording uses builtins without command substitutions.
 ENTRY = r'''
   local t0205_phase=pre
@@ -131,6 +163,7 @@ def collect(fixture: Path, destination: Path) -> None:
 
 
 def observe(case: str, bash: str, reference: Path | None = None) -> dict[str, object]:
+    mark("fixture-import", case)
     spec = importlib.util.spec_from_file_location("t0205_fixture", FIXTURE)
     if spec is None or spec.loader is None:
         raise RuntimeError("Cannot load public HTTP fixture")
@@ -139,6 +172,7 @@ def observe(case: str, bash: str, reference: Path | None = None) -> dict[str, ob
     original_writer = fixture_module.shell_file
     fault = case.removeprefix("fault-") if case.startswith("fault-") else case if case == "scratch-refused" else "none"
     base = "health-503" if fault == "stale" else "healthy" if case.startswith("fault-") or case in ("scratch-refused", "unset-tmpdir") else case
+    mark("fixture-scratch", case)
     with tempfile.TemporaryDirectory(prefix="t0205-context-") as directory:
         receipts = Path(directory)
         observation_file = receipts / "observation.json"
@@ -175,12 +209,14 @@ def observe(case: str, bash: str, reference: Path | None = None) -> dict[str, ob
         os.environ["T0202_RPC_AUDIT_DIR"] = str(audit)
         started = time.monotonic()
         try:
+            mark("fixture-run", case)
             result = fixture_module.run_case(base, bash)
         finally:
             if previous is None:
                 os.environ.pop("T0202_RPC_AUDIT_DIR", None)
             else:
                 os.environ["T0202_RPC_AUDIT_DIR"] = previous
+        mark("fixture-receipts", case)
         elapsed = time.monotonic() - started
         rows = [json.loads(path.read_text()) for path in audit.glob("*.json")]
         if not observation_file.exists() or len(rows) != 1:
@@ -201,8 +237,10 @@ def main() -> None:
     if invalid_cases:
         parser.error("Unknown T-0205 case")
     if arguments.collect:
+        mark("collect")
         collect(*(native_path(value) for value in arguments.collect))
         return
+    mark("prerequisites")
     bash = os.environ.get("T0202_BASH") or ("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash"))
     if not bash:
         raise RuntimeError("Bash unavailable")
@@ -211,24 +249,27 @@ def main() -> None:
     diagnostic_errors, results = [], {}
     for case in arguments.cases or CASES:
         if directory and case == "stalled":
+            mark("phase-observer-import", case)
             spec = importlib.util.spec_from_file_location("t0206_actual", HERE.with_name("release-http-phase-observer.py"))
             if spec is None or spec.loader is None:
                 raise RuntimeError("Actual phase observer unavailable")
             observer = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(observer)
+            mark("phase-observer-run", case)
             results[case] = observer.observe_actual(observe, case, bash, arguments.reference,
                 native_path(directory), diagnostic_errors)
         else:
             results[case] = observe(case, bash, arguments.reference)
+    mark("output")
     print(json.dumps(results))
     if diagnostic_errors:
+        mark("phase-observer-receipt", "stalled")
         raise RuntimeError("T0206 actual diagnostic infrastructure failure")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        # No subprocess exception text: it can contain generated source/secrets.
-        print("T-0205 observer infrastructure failure", file=sys.stderr)
+    except Exception as exc:
+        report_failure(exc)
         sys.exit(90)
