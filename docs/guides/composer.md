@@ -133,7 +133,8 @@ followed by an outcome word of your own.
    it is waiting at a gate, and the stage on the board carries the **HIL** badge.
 2. A panel appears in the corner of the board carrying what the stage produced,
    so you can read the work where you are being asked about it. Type a note
-   saying what you want changed, or why you are happy.
+   saying what you want changed, or why you are happy. An unsent note stays on
+   the same attempt during refresh. A different attempt opens a blank note.
 3. **Accept** sends the work on to the next stage. **Reject** sends it back along
    the route marked for a rejection, which in this workflow is back to Research,
    and your note travels with it into the stage being redone.
