@@ -67,7 +67,9 @@ export default function ArtifactsPage() {
   const [kind, setKind] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { data: artifacts, error, refetch, isLoading } = useArtifacts(kind || undefined);
-  const { data: detail } = useArtifact(selectedId);
+  const detailRead = useArtifact(selectedId);
+  const detail = !detailRead.error && detailRead.data?.id === selectedId ? detailRead.data : null;
+  const detailMissing = detailRead.errorStatus === 404;
   // The delete used to refetch straight over its own failure, so a refused
   // delete left the screen exactly as it was (D99). runWrite says the server's
   // reason, and reloads only on a success (C6, T-0143).
@@ -203,7 +205,14 @@ export default function ArtifactsPage() {
       >
         <div className="px-6 py-5">
           {!detail ? (
-            <p className="text-body text-ps-text-muted">Loading…</p>
+            detailRead.isFetching ? (
+              <p role="status" className="text-body text-ps-text-muted">Loading…</p>
+            ) : (
+              <LoadErrorBanner
+                error={detailMissing ? "Artifact unavailable." : "Could not load this artifact."}
+                onRetry={detailMissing ? undefined : () => void detailRead.refetch()}
+              />
+            )
           ) : isMarkup ? (
             /* WG-WEB-014: the reading column, same measure as the Story Weaver
                reader and the research report. max-w-none was the unbounded case
