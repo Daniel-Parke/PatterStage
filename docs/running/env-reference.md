@@ -131,6 +131,38 @@ Read straight from the process environment; `setup.sh` writes no `.env.local` en
 | `SESSIONS_API_RATE_LIMIT_MAX` | `120` | Reads of `/api/sessions*` allowed per client per rolling 60 second window. Over it the route answers **429**. |
 | `PS_PULL_RECONCILE_DISK` / `CH_PULL_RECONCILE_DISK` | unset | `1`: `POST /api/agent/profiles/sync/pull` reconciles against disk on every call, as if the request body had set `reconcileDisk`. |
 
+### Managed background work
+
+`PS_BACKGROUND_WORK` is unset by default. With the flag unset, managed
+sync and scheduling start as usual, even when application writes are
+restricted by `PS_READ_ONLY`.
+
+To hold those loops in a prepared read-only scratch run, set both
+`PS_BACKGROUND_WORK=off` and the canonical `PS_READ_ONLY=1` in the
+environment of the process before launch. These are literal values.
+Ordinary application read-only mode also accepts `PS_READ_ONLY=true` or
+the legacy `CH_READ_ONLY=1`. The opt-out requires the canonical
+`PS_READ_ONLY=1`. An empty or unrecognized `PS_BACKGROUND_WORK` value is
+invalid. Invalid combinations
+are refused at the managed-work gate, after earlier boot initialization may
+have run. Changing the flags in a running process does not stop its work.
+
+This setting leaves authentication and SQLite startup in place. Boot may
+mint an operator token, recover interrupted Chat or Research state, and
+initialize SQLite or update its state. Browser sign-in, sign-out and
+session renewal can still write session records. The separate boot catalog
+seed can write SQLite and seed profiles or skills into `HERMES_HOME` if the
+catalog is unseeded. Install, setup, migration and deploy commands retain
+their own effects. The shell setup's `PS_SETUP_SKIP_CATALOG_SEED=1` only
+skips that setup step. The runtime catalog check remains active.
+[Managed-work gate](../../src/lib/config/managed-background-work.ts) ·
+[Boot sequence](../../src/instrumentation.ts) ·
+[Catalog seed](../../src/lib/seed/catalog-seed.ts)
+
+Use an independently isolated scratch process and data root for preview
+acceptance. This flag controls managed work only. It provides no
+filesystem or network isolation, and it grants no LAN access.
+
 ## Debug artifact (not read by the app)
 
 After setup or `ps-deploy update`, `scripts/tooling/discover-agents.mjs` writes **`PS_DATA_DIR/hermes-detection.json`** (version 3) with `valid`, `hermesHome`, `defaultRoot`, `canonicalAgentPackage`, `legacyInstallDetected`, and related fields. Use it to verify path resolution on the host; the Next.js app does not load this file at runtime.

@@ -8,6 +8,7 @@
 
 import { SyncScheduler } from "./SyncScheduler";
 import { SERVER_MODULES } from "@/lib/modules/server";
+import { managedBackgroundWorkEnabled } from "@/lib/config/managed-background-work";
 import type { SyncCycleResult } from "./types";
 import { SessionSync } from "./sources/SessionSync";
 import { EnvSync } from "./sources/EnvSync";
@@ -35,7 +36,7 @@ export function getSyncScheduler(): SyncScheduler {
  * Called from API routes or server initialization code.
  */
 export function ensureSyncLayer(): void {
-  if (_initialized) return;
+  if (!managedBackgroundWorkEnabled() || _initialized) return;
   _initialized = true;
 
   const scheduler = getSyncScheduler();
@@ -63,6 +64,7 @@ export function ensureSyncLayer(): void {
 
 /** Run a full sync cycle immediately (for "Sync Now" button). */
 export async function runFullSync(): Promise<SyncCycleResult> {
+  if (!managedBackgroundWorkEnabled()) throw new Error("Managed background sync is disabled.");
   const scheduler = getSyncScheduler();
   return scheduler.forceSync();
 }

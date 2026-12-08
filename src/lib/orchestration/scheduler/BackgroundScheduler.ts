@@ -17,6 +17,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { serverLog } from "@/lib/logs/server-log";
+import { managedBackgroundWorkEnabled } from "@/lib/config/managed-background-work";
 
 import { SyncScheduler } from "@/lib/sync/SyncScheduler";
 import type { SyncSource, SyncResult } from "@/lib/sync/types";
@@ -161,8 +162,9 @@ let _ensured = false;
 
 /** Boot the background scheduler once per process. Called from instrumentation. */
 export function ensureBackgroundScheduler(): BackgroundScheduler {
+  const enabled = managedBackgroundWorkEnabled();
   const scheduler = getBackgroundScheduler();
-  if (_ensured) return scheduler;
+  if (!enabled || _ensured) return scheduler;
   _ensured = true;
 
   // Recover runs left 'started' by a previous process (network-free).
