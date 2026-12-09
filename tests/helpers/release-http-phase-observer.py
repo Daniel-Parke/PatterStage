@@ -263,6 +263,62 @@ def validate_actual_report(report: dict) -> None:
         require(all(after["startMonotonicNs"] >= before["endMonotonicNs"]
             for before, after in zip(intervals, intervals[1:])))
 
+def _unique_event_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = {}
+    for name, value in pairs:
+        if name in members:
+            raise ValueError("duplicate event JSON member")
+        members[name] = value
+    return members
+
+
+def should_mark_actual(case: str, reference: Path | None) -> bool:
+    if case != "stalled" or reference is not None:
+        return False
+
+    # Nominate these values before opening the one diagnostic draft.
+    repo = "Daniel-Parke/PatterStage"
+    head_ref = "review/pr240-t0207-v002-mac-20261209"
+    base_sha = "5edb7fc9b4ff325a27f834ee6d167ef03b10145f"
+    required = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_JOB": "build-test-macos",
+        "GITHUB_REPOSITORY": repo,
+        "GITHUB_RUN_ATTEMPT": "1",
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "macOS",
+        "GITHUB_HEAD_REF": head_ref,
+        "GITHUB_BASE_REF": "dev",
+    }
+    if any(os.environ.get(name) != value for name, value in required.items()):
+        return False
+
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path:
+        return False
+    try:
+        # The runner supplies this path. The payload is data and is never logged.
+        path = Path(event_path)
+        if not path.is_file():
+            return False
+        limit = 1024 * 1024
+        with path.open("rb") as event_file:
+            data = event_file.read(limit + 1)
+        if len(data) > limit:
+            return False
+        event = json.loads(data, object_pairs_hook=_unique_event_members)
+        pull = event["pull_request"]
+        head, base = pull["head"], pull["base"]
+        return (event["action"] == "opened" and pull["draft"] is True
+                and event["repository"]["full_name"] == repo
+                and head["ref"] == head_ref and head["repo"]["full_name"] == repo
+                and base["ref"] == "dev" and base["sha"] == base_sha
+                and base["repo"]["full_name"] == repo)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return False
+
+
 def observe_actual(callback, case: str, bash: str, reference: Path | None, directory: Path,
                    diagnostic_errors: list) -> dict:
     before = hashes()
@@ -274,9 +330,20 @@ def observe_actual(callback, case: str, bash: str, reference: Path | None, direc
             "curlMaxAndConnectSeconds": 0.1, "retries": 0, "readinessLoops": 20}}
     # Outside observation/watchdog; the CI parent owns this configured root.
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run_key = f"{os.getpid()}-{uuid.uuid4().hex}"
     try:
         with decorate(report["measurement"]):
-            result = callback(case, bash, reference)
+            if should_mark_actual(case, reference):
+                spec = importlib.util.spec_from_file_location(
+                    "t0207_markers", HERE / "release-http-watchdog-marker-diagnostic.py")
+                if spec is None or spec.loader is None:
+                    raise RuntimeError("Stalled marker diagnostic unavailable")
+                markers = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(markers)
+                result = markers.capture_actual(callback, case, bash, reference,
+                                                directory / f"t0207-{run_key}.json")
+            else:
+                result = callback(case, bash, reference)
         report["outcome"] = selected(result)
         return result
     except BaseException as error:
@@ -292,7 +359,7 @@ def observe_actual(callback, case: str, bash: str, reference: Path | None, direc
             except RuntimeError:
                 report["measurementComplete"] = False
                 diagnostic_errors.append(True)
-            with (directory / f"stalled-{os.getpid()}-{uuid.uuid4().hex}.json").open("x", encoding="utf-8") as output:
+            with (directory / f"stalled-{run_key}.json").open("x", encoding="utf-8") as output:
                 json.dump(report, output); output.write("\n")
         except Exception:
             # A diagnostic failure must not replace the original observation exception.
