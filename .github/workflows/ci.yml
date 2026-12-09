@@ -204,6 +204,7 @@ jobs:
         env:
           PS_DATA_DIR: ${{ runner.temp }}/patterstage-ci-data
           HERMES_HOME: ${{ runner.temp }}/patterstage-ci-hermes
+          T0207_ACTUAL_MARKERS: ${{ github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.draft && github.base_ref == 'dev' && github.event.pull_request.base.sha == '5edb7fc9b4ff325a27f834ee6d167ef03b10145f' && github.head_ref == 'review/pr240-t0207-v001-mac-20261209' && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}
       - name: Preserve T-0206 diagnostic receipt
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

@@ -274,9 +274,23 @@ def observe_actual(callback, case: str, bash: str, reference: Path | None, direc
             "curlMaxAndConnectSeconds": 0.1, "retries": 0, "readinessLoops": 20}}
     # Outside observation/watchdog; the CI parent owns this configured root.
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run_key = f"{os.getpid()}-{uuid.uuid4().hex}"
     try:
         with decorate(report["measurement"]):
-            result = callback(case, bash, reference)
+            if (os.environ.get("T0207_ACTUAL_MARKERS") == "1" and case == "stalled" and reference is None
+                    and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+                    and os.environ.get("GITHUB_BASE_REF") == "dev"
+                    and os.environ.get("GITHUB_HEAD_REF") == "review/pr240-t0207-v001-mac-20261209"):
+                spec = importlib.util.spec_from_file_location(
+                    "t0207_markers", HERE / "release-http-watchdog-marker-diagnostic.py")
+                if spec is None or spec.loader is None:
+                    raise RuntimeError("Stalled marker diagnostic unavailable")
+                markers = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(markers)
+                result = markers.capture_actual(callback, case, bash, reference,
+                                                directory / f"t0207-{run_key}.json")
+            else:
+                result = callback(case, bash, reference)
         report["outcome"] = selected(result)
         return result
     except BaseException as error:
@@ -292,7 +306,7 @@ def observe_actual(callback, case: str, bash: str, reference: Path | None, direc
             except RuntimeError:
                 report["measurementComplete"] = False
                 diagnostic_errors.append(True)
-            with (directory / f"stalled-{os.getpid()}-{uuid.uuid4().hex}.json").open("x", encoding="utf-8") as output:
+            with (directory / f"stalled-{run_key}.json").open("x", encoding="utf-8") as output:
                 json.dump(report, output); output.write("\n")
         except Exception:
             # A diagnostic failure must not replace the original observation exception.
